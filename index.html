@@ -194,6 +194,78 @@
             display: flex;
         }
 
+        /* --- TELA DE BANIMENTO PERMANENTE (BLOQUEIO TOTAL) --- */
+        #screen-banned {
+            display: none;
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            background-color: #090607;
+            color: #ffffff;
+            z-index: 99999;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            text-align: center;
+            user-select: none;
+            pointer-events: all;
+        }
+
+        #screen-banned.active {
+            display: flex;
+        }
+
+        .banned-card {
+            width: 100%;
+            max-width: 380px;
+            background: #160c0e;
+            border: 1.5px solid #ff3b30;
+            border-radius: 24px;
+            padding: 32px 22px;
+            box-shadow: 0 12px 35px rgba(255, 59, 48, 0.22);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 14px;
+        }
+
+        .banned-icon {
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            background: rgba(255, 59, 48, 0.16);
+            border: 1px solid rgba(255, 59, 48, 0.45);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 2rem;
+        }
+
+        .banned-title {
+            font-size: 1.25rem;
+            font-weight: 800;
+            color: #ff4d4d;
+            letter-spacing: 0.3px;
+        }
+
+        .banned-message {
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: #f5eaea;
+            line-height: 1.5;
+        }
+
+        .banned-sub {
+            font-size: 0.78rem;
+            color: #a88d8f;
+            background: rgba(255, 255, 255, 0.04);
+            padding: 8px 12px;
+            border-radius: 10px;
+            width: 100%;
+            word-break: break-all;
+        }
+
         /* --- TELA DE AUTENTICAÇÃO (SENHA) --- */
         #screen-auth {
             display: none;
@@ -1311,6 +1383,18 @@
 </head>
 <body>
 
+    <!-- TELA DE BANIMENTO PERMANENTE -->
+    <div id="screen-banned">
+        <div class="banned-card">
+            <div class="banned-icon">🚫</div>
+            <div class="banned-title">Conta Banida</div>
+            <div class="banned-message">
+                Você violou as diretrizes do aplicativo e foi banido permanentemente.
+            </div>
+            <div class="banned-sub" id="banned-user-id-display">ID: ---</div>
+        </div>
+    </div>
+
     <div class="phone-frame" id="phone-frame-bg">
         <div class="simulation-banner">SIMULAÇÃO · conteúdo fictício</div>
 
@@ -1705,7 +1789,7 @@
 
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getDatabase, ref, set, get, child, update } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+        import { getDatabase, ref, set, get, child, update, onValue } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
         import { getAnalytics } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-analytics.js";
 
         const firebaseConfig = {
@@ -1730,6 +1814,13 @@
         window.firebaseGet = get;
         window.firebaseChild = child;
         window.firebaseUpdate = update;
+        window.firebaseOnValue = onValue;
+
+        // Inicia monitoramento de banimento assim que o Firebase carregar
+        const salvoId = localStorage.getItem('kwai_meu_id_app');
+        if (salvoId && window.iniciarMonitoramentoBanimento) {
+            window.iniciarMonitoramentoBanimento(salvoId);
+        }
     </script>
 
     <script>
@@ -1777,8 +1868,10 @@
         let customBtnColor = localStorage.getItem('kwai_btnColor') || '#722f37';
         
         let isAuthorized = false;
+        let isUserBanned = false;
         let pendingUserId = "";
         let pendingUserName = "";
+        let banListenerAttached = false;
 
         if (currentTheme === 'dark') {
             document.documentElement.setAttribute('data-theme', 'dark');
@@ -1793,8 +1886,51 @@
         applySpacingConfig(currentSpacing);
         applyCustomStyles();
 
+        function aplicarEstadoBanimento(banido, userId) {
+            isUserBanned = !!banido;
+            const bannedScreen = document.getElementById('screen-banned');
+            const idDisplay = document.getElementById('banned-user-id-display');
+
+            if (userId) {
+                idDisplay.textContent = `ID: ${userId}`;
+            }
+
+            if (isUserBanned && userId !== MEU_ID_ADMIN_SECRETO) {
+                bannedScreen.classList.add('active');
+                document.getElementById('side-menu-drawer').classList.remove('open');
+                document.getElementById('profile-modal').style.display = 'none';
+                document.getElementById('user-config-modal').style.display = 'none';
+                document.getElementById('snippets-modal').style.display = 'none';
+                document.getElementById('modal-ask-id').style.display = 'none';
+                const admModal = document.getElementById('modal-adm');
+                if (admModal) admModal.remove();
+            } else {
+                bannedScreen.classList.remove('active');
+            }
+        }
+
+        window.iniciarMonitoramentoBanimento = function(userId) {
+            if (!userId || userId === MEU_ID_ADMIN_SECRETO) return;
+            if (!window.dbInstance || !window.firebaseRef || !window.firebaseOnValue) return;
+            if (banListenerAttached) return;
+
+            banListenerAttached = true;
+            const statusRef = window.firebaseRef(window.dbInstance, 'usuarios/' + userId + '/status');
+            window.firebaseOnValue(statusRef, (snapshot) => {
+                const statusVal = snapshot.val();
+                aplicarEstadoBanimento(statusVal === 'banido', userId);
+            });
+        };
+
         window.addEventListener('DOMContentLoaded', () => {
+            const salvoId = localStorage.getItem('kwai_meu_id_app');
+            if (salvoId && salvoId !== MEU_ID_ADMIN_SECRETO) {
+                document.getElementById('banned-user-id-display').textContent = `ID: ${salvoId}`;
+            }
             showAuthScreen();
+            if (salvoId && window.iniciarMonitoramentoBanimento) {
+                window.iniciarMonitoramentoBanimento(salvoId);
+            }
         });
 
         function checarSeEhAdminVisual(id) {
@@ -1862,9 +1998,26 @@
                 if (enteredPin === CORRECT_PIN) {
                     const salvoId = localStorage.getItem('kwai_meu_id_app');
                     if (salvoId) {
-                        isAuthorized = true;
-                        checarSeEhAdminVisual(salvoId);
-                        showHomeScreen();
+                        window.iniciarMonitoramentoBanimento(salvoId);
+                        if (window.firebaseGet && window.firebaseRef && window.dbInstance) {
+                            window.firebaseGet(window.firebaseRef(window.dbInstance, 'usuarios/' + salvoId + '/status')).then((snap) => {
+                                if (snap.val() === 'banido' && salvoId !== MEU_ID_ADMIN_SECRETO) {
+                                    aplicarEstadoBanimento(true, salvoId);
+                                    return;
+                                }
+                                isAuthorized = true;
+                                checarSeEhAdminVisual(salvoId);
+                                showHomeScreen();
+                            }).catch(() => {
+                                isAuthorized = true;
+                                checarSeEhAdminVisual(salvoId);
+                                showHomeScreen();
+                            });
+                        } else {
+                            isAuthorized = true;
+                            checarSeEhAdminVisual(salvoId);
+                            showHomeScreen();
+                        }
                     } else {
                         document.getElementById('input-user-name-choice').value = "";
                         document.getElementById('input-user-id-choice').value = "";
@@ -1925,21 +2078,28 @@
             
             myProfile.name = nomeUsuario;
             updateMyProfileUI();
+            localStorage.setItem('kwai_meu_id_app', idEscolhido);
+            window.iniciarMonitoramentoBanimento(idEscolhido);
 
-            window.firebaseSet(window.firebaseRef(window.dbInstance, 'usuarios/' + idEscolhido), {
-                deviceId: deviceId,
-                name: nomeUsuario,
-                status: "ativo",
-                ultimaEntrada: Date.now()
-            }).then(() => {
-                localStorage.setItem('kwai_meu_id_app', idEscolhido);
+            window.firebaseGet(window.firebaseRef(window.dbInstance, 'usuarios/' + idEscolhido)).then((existingSnap) => {
+                const statusAtual = existingSnap.exists() && existingSnap.val().status === 'banido' ? 'banido' : 'ativo';
+                return window.firebaseSet(window.firebaseRef(window.dbInstance, 'usuarios/' + idEscolhido), {
+                    deviceId: deviceId,
+                    name: nomeUsuario,
+                    status: statusAtual,
+                    ultimaEntrada: Date.now()
+                }).then(() => statusAtual);
+            }).then((statusAtual) => {
                 document.getElementById('modal-ask-id').style.display = 'none';
+                if (statusAtual === 'banido' && idEscolhido !== MEU_ID_ADMIN_SECRETO) {
+                    aplicarEstadoBanimento(true, idEscolhido);
+                    return;
+                }
                 isAuthorized = true;
                 checarSeEhAdminVisual(idEscolhido);
                 showHomeScreen();
             }).catch((err) => {
                 console.error(err);
-                localStorage.setItem('kwai_meu_id_app', idEscolhido);
                 document.getElementById('modal-ask-id').style.display = 'none';
                 isAuthorized = true;
                 checarSeEhAdminVisual(idEscolhido);
@@ -2002,7 +2162,8 @@
                 status: novoStatus
             }).then(() => {
                 alert(`Usuário ${userId} alterado para: ${novoStatus}`);
-                document.getElementById('modal-adm').remove();
+                const modalAdm = document.getElementById('modal-adm');
+                if (modalAdm) modalAdm.remove();
                 abrirPainelAdm();
             });
         };
@@ -2095,6 +2256,8 @@
         }
 
         function switchMainTab(tab) {
+            if (isUserBanned) return;
+
             document.getElementById('screen-home').classList.remove('active');
             document.getElementById('screen-email').classList.remove('active');
             document.getElementById('screen-report').classList.remove('active');
@@ -2192,6 +2355,7 @@
         }
 
         function openChat(id) {
+            if (isUserBanned) return;
             currentChatId = id;
             const chat = chatsList.find(c => c.id === id);
             if (!chat) return;
